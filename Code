@@ -1,0 +1,153 @@
+import sys, csv, time, os
+import numpy as np
+from numpy.fft import rfft, irfft, rfftfreq
+from scipy.io import savemat
+import matplotlib.pyplot as plt
+
+# --- Useful functions ---
+
+def even_extend_x(u):
+    
+    if u.ndim == 1:
+        return np.concatenate([u, u[-2:0:-1]])
+    else:
+        return np.concatenate([u, u[:, -2:0:-1]], axis=1)
+    
+def odd_extend_x(u):
+    
+    if u.ndim == 1:
+        return np.concatenate([u, -u[-2:0:-1]])
+    else:
+        return np.concatenate([u, -u[:, -2:0:-1]], axis=1)
+
+def derivative(u):
+    """
+    Spectral derivative 
+    """
+    u_ext = even_extend_x(u)               
+    uhat = rfft(u_ext, axis=-1)
+    duhat = (1j * kappa) * uhat
+    du_ext = irfft(duhat, n=M, axis=-1)
+    return du_ext[..., :Nx].real  
+
+def derivative_dirichlet(u):
+    """
+    Spectral derivative via odd extension.
+    """
+    u_ext = odd_extend_x(u)
+    uhat = rfft(u_ext, axis=-1)
+    duhat = (1j * kappa) * uhat
+    du_ext = irfft(duhat, n=M, axis=-1)
+    return du_ext[..., :Nx].real
+
+def convolutionS(rho):    
+    rho_ext = even_extend_x(rho)           
+    rhohat = rfft(rho_ext)
+    phi_ext = irfft(S_hat * rhohat, n=M)
+    return (dx * phi_ext[:Nx]).real
+
+
+def convectionS(n, rho):    
+    phi = convolutionS(rho)                  
+    flux = n * phi[None, :]          
+    return derivative_dirichlet(flux)     
+
+def laplacian(u):
+    u_ext = even_extend_x(u)
+    uhat = rfft(u_ext, axis=-1)
+    d2hat = -(kappa2) * uhat
+    d2_ext = irfft(d2hat, n=M, axis=-1)
+    return d2_ext[..., :Nx].real
+
+def d_yy(n):    
+    n_yy = np.empty_like(n)
+    dy2 = dy**2
+    
+    n_yy[1:-1, :] = (n[2:, :] - 2.0*n[1:-1, :] + n[:-2, :]) / dy2
+    n_yy[0,  :]   = 2.0*(n[1,  :] - n[0,  :]) / dy2
+    n_yy[-1, :]   = 2.0*(n[-2, :] - n[-1, :]) / dy2
+    return n_yy
+
+def RHS(n):
+    rho = np.trapezoid(n, dx=dy, axis=0)
+    fu = (1 - y[:, None] - rho[None, :]) * n/eps + beta * d_yy(n) + D[:, None] * laplacian(n)  + (alpha*y[:, None]) * convectionS(n, rho)
+    return fu
+
+
+# Define the spatial grid
+L, Nx = , 
+dx = L/(Nx-1)
+x = np.linspace(0, L, Nx)
+
+# Define the phenotypic grid
+Ly, Ny = , 
+dy = Ly/(Ny-1)
+y = np.linspace(0, Ly, Ny)
+
+# Parameters
+eps =
+beta, D, alpha, r = , , , 
+
+
+# Define the time-step
+dt = 
+T = + dt
+t = np.arange(0, T, dt)
+Nt = len(t)
+
+dt_save = 0.5
+saveStep = int(round(dt_save / dt))
+
+# Coefficients for spectral method    
+M = 2*(Nx-1)
+kappa = 2*np.pi * rfftfreq(M, d=dx)         
+kappa2 = kappa * kappa
+
+# Kernel S=K'
+S = np.zeros_like(x)
+h = int(np.floor(r/dx))
+S[1:h+1] = -1.0 / (2.0*r)   # derivative of triangular kernel for s > 0
+S[0] = 0.0
+S_ext = odd_extend_x(S)
+S_hat = rfft(S_ext)
+
+# Initial condition 
+n0 = np.ones(Ny)
+x0 = 1     
+width = 0.3  
+profile = 1 * 0.5 * (1 - np.tanh((x - x0)/width)) 
+n_initial = np.tile(profile, (Ny, 1))
+
+    
+n_saved = [n_initial.copy()]
+rho_saved = [np.trapezoid(n_initial, dx=dy, axis=0)]
+t_saved = [0.0]
+
+# --- Time integration ---
+for i in range(1, Nt):  
+    k1 = RHS(n_initial)
+    n_initial = n_initial + dt * RHS(n_initial + 0.5*dt*k1)
+    
+    if i % saveStep == 0:
+        rho = np.trapezoid(n_initial, dx=dy, axis=0)
+        n_saved.append(n_initial.copy())
+        t_saved.append(i*dt)
+        rho_saved.append(rho.copy())
+
+# --- Save final state and outputs ---
+with open('init.csv', 'w', newline='') as f:
+    writer = csv.writer(f)
+    writer.writerows(n_initial)
+
+n_saved = np.stack(n_saved, axis=0)  
+rho_saved = np.stack(rho_saved, axis=0) 
+
+os.makedirs("./OutputFiles", exist_ok=True)
+
+# Save to MATLAB
+savemat("./OutputFiles/simulation.mat", {
+    "n_saved": n_saved,
+    "rho_saved": rho_saved,
+    "t_saved": t_saved
+})
+
